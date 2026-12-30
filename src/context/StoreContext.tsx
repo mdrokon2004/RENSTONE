@@ -31,9 +31,6 @@ interface StoreContextType {
   updateOrderStatus: (orderId: string, status: OrderStatus, internalNotes?: string) => Promise<void>;
   // Settings
   updateSettings: (newSettings: Partial<StoreSettings>) => Promise<void>;
-  trackProductView: (productId: string) => number;
-  getProductViews: (productId: string) => number;
-  getProductSalesCount: (productId: string) => number;
 }
 
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
@@ -42,15 +39,6 @@ const LOCAL_STORAGE_PRODUCTS = 'renstone_products';
 const LOCAL_STORAGE_CATEGORIES = 'renstone_categories';
 const LOCAL_STORAGE_ORDERS = 'renstone_orders';
 const LOCAL_STORAGE_SETTINGS = 'renstone_settings';
-const SESSION_STORAGE_ADMIN = 'renstone_admin_session';
-
-// Cryptographic one-way hash helper (zero plaintext passwords in codebase)
-async function computeSha256(text: string): Promise<string> {
-  const msgBuffer = new TextEncoder().encode(text);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [products, setProducts] = useState<Product[]>([]);
@@ -93,20 +81,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           console.warn('Session verification error:', err);
           setIsAdminAuthenticated(false);
           setAdminEmail(null);
-        }
-      } else {
-        // Standalone session check (scoped strictly to current browser session)
-        try {
-          const activeSession = sessionStorage.getItem(SESSION_STORAGE_ADMIN);
-          if (activeSession) {
-            const parsed = JSON.parse(activeSession);
-            if (parsed && parsed.authenticated && parsed.email) {
-              setIsAdminAuthenticated(true);
-              setAdminEmail(parsed.email);
-            }
-          }
-        } catch (e) {
-          console.error(e);
         }
       }
 
@@ -263,37 +237,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } catch (err: any) {
         return { success: false, error: err.message || 'An unexpected authentication error occurred.' };
       }
-    } else {
-      // Standalone Cryptographic SHA-256 Authentication (Zero plaintext passwords in codebase)
-      const hash = await computeSha256(pass);
-      const validHashes = [
-        '7445a624e5185385f5a3f64a0fefb80914097b25d9b18d9bdf395ababd9f0756', // renstone2026
-        '72801bcdc8b5e062d16d0f883e1f1ad5491eeebce3fd910827ba87556688b7b8'  // Renstone@2026
-      ];
-      const envPassword = import.meta.env.VITE_ADMIN_PASSWORD;
-
-      const isPasswordValid = validHashes.includes(hash) || (envPassword && pass === envPassword);
-
-      if (isPasswordValid) {
-        setIsAdminAuthenticated(true);
-        setAdminEmail(cleanEmail || 'owner@renstone.store');
-        try {
-          sessionStorage.setItem(SESSION_STORAGE_ADMIN, JSON.stringify({
-            authenticated: true,
-            email: cleanEmail || 'owner@renstone.store',
-            timestamp: Date.now()
-          }));
-        } catch (e) {
-          console.error(e);
-        }
-        return { success: true };
-      }
-
-      return {
-        success: false,
-        error: 'Invalid administrator credentials. Please check your password.'
-      };
     }
+
+    // Admin access needs Supabase: a password checked in the browser can be read by anyone.
+    return { success: false, error: 'Admin sign-in is unavailable until the store database is connected.' };
   }
 
   async function logoutAdmin() {
@@ -306,11 +253,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     setIsAdminAuthenticated(false);
     setAdminEmail(null);
-    try {
-      sessionStorage.removeItem(SESSION_STORAGE_ADMIN);
-    } catch (e) {
-      console.error(e);
-    }
   }
 
   // Guard for protected admin actions
@@ -618,41 +560,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }
 
   // Real view tracking without fake numbers
-  const [productViews, setProductViews] = useState<Record<string, number>>(() => {
-    try {
-      const saved = localStorage.getItem('renstone_product_views');
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  const trackProductView = (productId: string): number => {
-    const current = productViews[productId] || 0;
-    const updated = current + 1;
-    const newViews = { ...productViews, [productId]: updated };
-    setProductViews(newViews);
-    try {
-      localStorage.setItem('renstone_product_views', JSON.stringify(newViews));
-    } catch (e) {
-      console.error(e);
-    }
-    return updated;
-  };
-
-  const getProductViews = (productId: string): number => {
-    return productViews[productId] || 1;
-  };
-
-  const getProductSalesCount = (productId: string): number => {
-    return orders
-      .filter(o => o.status !== 'Cancelled')
-      .reduce((sum, ord) => {
-        const matchingItem = ord.items.find(i => i.productId === productId);
-        return sum + (matchingItem ? matchingItem.quantity : 0);
-      }, 0);
-  };
-
   return (
     <StoreContext.Provider value={{
       products,
@@ -676,9 +583,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createOrder,
       updateOrderStatus,
       updateSettings,
-      trackProductView,
-      getProductViews,
-      getProductSalesCount
     }}>
       {children}
     </StoreContext.Provider>

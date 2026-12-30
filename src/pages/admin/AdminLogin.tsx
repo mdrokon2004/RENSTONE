@@ -64,7 +64,7 @@ export const AdminLogin: React.FC = () => {
           <span>
             {isCloudConnected
               ? 'Connected to Supabase PostgreSQL & Auth'
-              : 'Secure Administrative Authentication Active'}
+              : 'Store database not connected. Admin sign-in is unavailable.'}
           </span>
         </div>
 
